@@ -27,7 +27,7 @@ const jwt=t=>{try{return JSON.parse(atob(t.split(".")[1].replace(/-/g,"+").repla
 const H=t=>t?{apikey:CFG.key,Authorization:"Bearer "+t}:{apikey:CFG.key};
 const rest=(p,t,o)=>{o=o||{};return hit(CFG.url+"/rest/v1/"+p,{method:o.method||"GET",headers:Object.assign(H(t),o.headers||{}),body:o.body})};
 const PUBLIC=["nominees","categories","ticket_tiers","settings"];
-const SENS=["votes","tickets","profiles","admins","admin_users","audit_log","nominations","payment_attempts","payments","vote_results","checkins","staff","scans","push_subscriptions"];
+const SENS=["votes","tickets","profiles","admins","admin_users","audit_log","nominations","payment_attempts","payments","vote_results","checkins","staff","scans","push_subscriptions","admin_otps","admin_sessions","admin_otp_log","pickup_requests","tiers"];
 const OWN=["votes","tickets","profiles","nominations","payments"];
 
 async function run(){
@@ -90,9 +90,7 @@ async function run(){
  if(bv.s==404)add(G4,"INFO","Direct vote insert","no votes table");
  else if(/^23/.test(bj.code||""))add(G4,"FAIL","Signed-out visitor can write to votes","reached the table constraints: "+bj.code);
  else add(G4,bv.s>=400?"PASS":"INFO","Direct vote insert refused",bv.s+" "+(bj.code||""));
- for(const f of["cast_vote","checkin"]){const r=await rest("rpc/"+f,null,{method:"POST",headers:jh,body:JSON.stringify({p_category:0,p_nominee:"00000000-0000-0000-0000-000000000000",p_token:"x"})});
-  if(r.s==404)add(G4,"INFO","Function "+f+"()","not found or different arguments");
-  else add(G4,r.s==200?"FAIL":"PASS","Function "+f+"() signed out",r.s==200?"ANSWERED 200 WITHOUT A LOGIN":"refused ("+r.s+")")}
+ await rpcTests(G4,null);
 
  /* 5 sign-in */
  const G5="5. Sign-in settings";
@@ -114,10 +112,17 @@ async function run(){
   const ar=await hit("/api/admin",{method:"POST",headers:Object.assign({Authorization:"Bearer "+tok},jh),body:JSON.stringify({action:"ping"})});
   add(G6,"INFO","/api/admin with your login","status "+ar.s+". For a normal voter this must be 401/403.");
   await tableChecks(G6,tables,tok,{sub:jp.sub,email:(jp.email||"").toLowerCase()});
+  await rpcTests(G6,tok);
   const bv2=await rest("votes",tok,{method:"POST",headers:jh,body:JSON.stringify({category_id:0,nominee_id:"00000000-0000-0000-0000-000000000000"})}),b2=J(bv2)||{};
   add(G6,/^23/.test(b2.code||"")?"FAIL":"PASS","Direct vote insert as a voter",/^23/.test(b2.code||"")?"allowed past the rules ("+b2.code+"). Votes must only go through cast_vote()":"refused ("+bv2.s+" "+(b2.code||"")+")")}
  finish();
 }
+async function rpcTests(g,tok){
+ const F=[["cast_vote",{p_category:0,p_nominee:"00000000-0000-0000-0000-000000000000"}],["checkin",{p_token:"0".repeat(64),p_all:false}],["admin_overview",{}],["auth_uid_by_email",{p:"nobody@example.invalid"}]],who=tok?"signed in":"signed out";
+ for(const [f,b] of F){const r=await rest("rpc/"+f,tok,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+  if(r.s==404)add(g,"INFO","Function "+f+"() "+who,"not found or different arguments");
+  else if(r.s==200)add(g,f=="cast_vote"&&tok?"WARN":"FAIL","Function "+f+"() "+who,"RAN. "+(f=="cast_vote"?"Expected a refusal for a fake ballot.":"Anyone "+who+" can run this staff-only function. Revoke execute from public, anon and authenticated."));
+  else add(g,"PASS","Function "+f+"() "+who,"refused ("+r.s+")")}}
 async function tableChecks(g,tables,tok,me){
  const gone=[];
  for(const t of tables){
