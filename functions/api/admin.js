@@ -96,6 +96,7 @@ export async function onRequestPost({ request, env }) {
         }
         if ('notice' in b) { const n = String(b.notice || '').trim().slice(0, 280); p.notice = n || null; }
         if ('capacity' in b) { const c = Number(b.capacity); if (!Number.isInteger(c) || c < 0 || c > 100000) return J({ error: 'Invalid capacity.' }, 400); p.capacity = c; }
+        if ('nominations_open' in b) p.nominations_open = !!b.nominations_open;
         if (!Object.keys(p).length) return J({ error: 'Nothing to change.' }, 400);
         await q('settings?id=eq.true', 'PATCH', p, 'return=minimal'); await log(em, 'settings_set', p); if (p.vote_open) await alertMail(env, 'RAE: voting window changed by ' + em, 'Open: ' + p.vote_open + '\nClose: ' + p.vote_close);
         return J({ ok: true });
