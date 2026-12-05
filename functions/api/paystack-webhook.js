@@ -41,6 +41,13 @@ export async function onRequestPost({ request, env }) {
     if (!safeEq(mac, sig.toLowerCase())) return new Response('Invalid signature', { status: 401 });
 
     const ev = JSON.parse(raw);
+    if (ev.event === 'refund.processed') {   // refunded money: the pass stops working
+      const rf = ev.data || {}, ref = String(rf.transaction_reference || (rf.transaction && rf.transaction.reference) || '').trim();
+      if (!/^[A-Za-z0-9._-]{6,100}$/.test(ref)) return new Response('Ignored', { status: 200 });
+      const rr = await fetch(`${env.SUPABASE_URL}/rest/v1/tickets?reference=eq.${encodeURIComponent(ref)}`, { method: 'PATCH', headers: { ...svc(env), 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ revoked: true }) });
+      await alertOnce(env, 'refund-' + ref, 'RAE: a ticket was refunded and its pass revoked', ['Reference: ' + ref, 'Database status: ' + rr.status]);
+      return new Response(rr.ok ? 'OK' : 'Retry', { status: rr.ok ? 200 : 500 });
+    }
     if (ev.event !== 'charge.success') return new Response('Ignored', { status: 200 });
     const tx = ev.data || {};
     let meta = tx.metadata || {}; if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = {}; } }
