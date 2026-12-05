@@ -106,16 +106,9 @@ function out(m){if(S.tok)fetch(SB+'/auth/v1/logout',{method:'POST',headers:{apik
 /* login */
 const say=(t,ok)=>{const m=$('#lm');if(m){m.textContent=t||'';m.style.color=ok?'var(--ok)':'#ff8c9b'}};
 function lf(mode){const m='<div id="lm" class="sm" style="margin-top:12px;min-height:18px"></div>',lk=(t,k)=>`<p class="sm" style="margin-top:14px"><a href="#" onclick="lf('${k}');return false" style="color:var(--ch)">${t}</a></p>`;
-$('#lf').innerHTML=mode=='in'?`<button class="btn w" style="margin-top:14px" onclick="goog()">Continue with Google</button><input id="em" type="email" placeholder="EMAIL" autocomplete="username"><input id="pw" type="password" placeholder="PASSWORD" autocomplete="current-password" onkeydown="if(event.key=='Enter')pwl()"><button class="btn b1 w" style="margin-top:14px" onclick="pwl()">Sign in</button>${lk('First time or forgot password','reg')}${m}`
-:mode=='reg'?`<p class="sm" style="margin-top:10px">Only emails added by the super admin can register.</p><input id="em" type="email" placeholder="EMAIL" autocomplete="username"><button class="btn w" style="margin-top:10px" onclick="sendc()">Email me a code</button><input id="cd" inputmode="numeric" maxlength="6" placeholder="6-DIGIT CODE" autocomplete="one-time-code"><input id="pw" type="password" placeholder="NEW PASSWORD (10+ CHARACTERS)" autocomplete="new-password"><button class="btn b1 w" style="margin-top:14px" onclick="enr()">Set password</button>${lk('Back to sign in','in')}${m}`
-:`<p class="sm" style="margin-top:10px">One more step. We email a 6-digit code to confirm it is you.</p><button class="btn w" style="margin-top:10px" onclick="vsend()">Email me a code</button><input id="cd" inputmode="numeric" maxlength="6" placeholder="6-DIGIT CODE" autocomplete="one-time-code" onkeydown="if(event.key=='Enter')vgo()"><button class="btn b1 w" style="margin-top:14px" onclick="vgo()">Verify</button>${lk('Cancel','x')}${m}`;
-if(mode=='x')out()}
+$('#lf').innerHTML=`<button class="btn b1 w" style="margin-top:14px" onclick="goog()">Continue with Google</button><p class="sm" style="margin-top:12px">Use the Google account the super admin added. 2-Step Verification is required on it.</p>${m}`;
+}
 const goog=()=>location.href=`${SB}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(location.origin+location.pathname)}`;
-async function pwl(){const r=await api('login',{email:val('em'),password:val('pw')});if(r.ok){keep(r.access_token,r.refresh_token);show()}else say(r.error)}
-async function sendc(){const r=await api('otp_send',{email:val('em')});say(r.error||r.message,r.ok)}
-async function enr(){const r=await api('enroll',{email:val('em'),code:val('cd'),password:val('pw')});if(r.ok){lf('in');say(r.message,1)}else say(r.error)}
-async function vsend(){const r=await api('verify_send');say(r.error||r.message,r.ok)}
-async function vgo(){const r=await api('verify',{code:val('cd')});if(r.ok)show();else say(r.error)}
 
 
 function cu(el,inst){const k=el.dataset.k,to=k?G[k]():+el.dataset.n,f=el.dataset.f=="N"?N:x=>Math.round(x).toLocaleString(),from=el._v||0;el._v=to;if(inst){el.textContent=f(to);return}const t0=performance.now();(function s(t){const p=Math.min(1,(t-t0)/(from?500:1300));el.textContent=f(from+(to-from)*(1-Math.pow(1-p,3)));p<1&&requestAnimationFrame(s)})(t0)}
@@ -168,7 +161,7 @@ function rvk(ref){const t=PPL.flatMap(p=>p.t).find(x=>x.ref==ref);sheet(`<h3>Rev
 function rvk2(ref){const t=PPL.flatMap(p=>p.t).find(x=>x.ref==ref);t.st="rev";log("Revoked "+ref+" · "+$("#rr").value);toast(ref+" revoked");openS()}
 /* TEAM */
 function team(){return `<h2>Team activity</h2><p class="sm">Everything your admins are doing, live.</p><div class="hm" style="margin-top:6px"><div><div class="card">${A.map(a=>`<div class="row"><span class="ava">${ini(a.name)}</span><div class="i"><b><span class="dot ${a.on?"":"off"}"></span>${a.name}</b><small>${a.id} · ${LBL[a.role]}</small></div><div style="text-align:right"><div class="serif" style="font-size:22px;color:var(--ch)">${a.n}</div><small>${UNIT[a.role]}</small></div></div>`).join("")}<button class="btn b1 w" style="margin-top:12px" onclick="addA()">+ Add an admin</button></div>
-<div class="card"><div class="row" style="border:0;padding:0"><div class="i"><b>Voting is ${S.open?"open":"closed"}</b><small>Switch off to freeze every category</small></div><button class="tog ${S.open?"on":""}" onclick="tgl()" aria-label="Toggle voting"></button></div></div></div>
+<div class="card"><div class="row" style="border:0;padding:0"><div class="i"><b>Voting is ${S.open?"open":"closed"}</b><small>${S.me.role=="super"?"Switch off to freeze every category":"Only the super admin can change this"}</small></div><button class="tog ${S.open?"on":""}" ${S.me.role=="super"?'onclick="tgl()"':'disabled'} aria-label="Toggle voting"></button></div></div></div>
 <div><div class="card">${S.aud.slice(0,14).map(a=>`<div class="row"><div class="i"><b style="font-weight:600">${esc(a.t)}</b><small>${esc(a.w)}</small></div><small>${a.a}</small></div>`).join("")}</div></div></div>`}
 function addA(){sheet(`<h3>Add an admin</h3><input id="aname" placeholder="Full name"><select id="ar"><option value="ticketing">Ticket distribution</option><option value="gate">Gate scanner</option><option value="super">General admin</option></select><button class="btn b1" onclick="saveA()">Create staff ID</button>`)}
 function saveA(){const n=$("#aname").value.trim();if(!n){toast("Enter the admin’s name");return}const id="RAE-00"+(A.length+1);A.push({id,name:n,role:$("#ar").value,on:0,n:0});log("Created login "+id+" for "+n);cl();toast("Staff ID "+id+" created");render()}
@@ -212,7 +205,7 @@ S.feed=(r.sales||[]).map(x=>({ic:"ticket",t:x.buyer_name+" bought "+(TIER[x.tier
 async function refresh(anim){const r=await api("live");if(r.ok)apply(r);else if(r.error)toast(r.error);render(anim)}
 const act=async(a,d)=>{const r=await api(a,d);if(!r.ok)toast(r.error||"Something went wrong");return r};
 async function show(){if(!S.tok){$("#lg").style.display="grid";return lf("in")}
-const m=await api("me",{fresh:S.fresh});S.fresh=0;if(!m.ok)return S.tok?out(m.error):0;if(m.verify){$("#lg").style.display="grid";return lf("ver")}
+const m=await api("me",{fresh:S.fresh});S.fresh=0;if(!m.ok)return S.tok?out(m.error):0;
 const nm=m.email.split("@")[0],role=m.role=="admin"?"super":m.role;NAV.super=m.role=="super"?NAV0:NAV0.filter(n=>n[0]!="team");
 S.me={id:m.email,name:nm,role,n:0};$("#hn").textContent=nm;$("#hr").textContent=LBL[role];$("#ha").textContent=ini(nm);S.tab=NAV[role][0][0];S.cat=null;$("#lg").style.display="none";$("#m").innerHTML='<div class="empty">Loading…</div>';await refresh(1)}
 const alertH=()=>{const p=S.paused.some(Boolean);return S.spike||p?`<div class="card ${p?"":"al"}"><b>${p?"A category is paused":"Unusual voting spotted"}</b><small>${p?"No new votes count there until you resume it.":"A busy hour in the last 24h. Open a category to pause it if needed."}</small><div class="acts"><button class="btn s" onclick="go('noms')">Open categories</button></div></div>`:""};
