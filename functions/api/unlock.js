@@ -14,8 +14,17 @@ export async function onRequestPost(ctx) {
   try {
     const need = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'TURNSTILE_SECRET_KEY'];
     for (const k of need) {
-      if (!env[k]) return J({ error: 'Server not configured (missing ' + k + ').' }, 500);
+      if (!env[k]) { console.error('unlock: missing env', k); return J({ error: 'Server error. Please try again.' }, 500); }
     }
+
+    // Light per-address limit (20 tries per 10 minutes per data centre). Best effort; a Cloudflare rate-limit rule is better once a custom domain exists.
+    const ip0 = request.headers.get('CF-Connecting-IP') || 'none';
+    try {
+      const c = caches.default, k = new Request('https://rl.rae.local/unlock/' + encodeURIComponent(ip0));
+      const hit = await c.match(k), n = hit ? Number(await hit.text()) || 0 : 0;
+      if (n >= 20) return J({ error: 'Too many tries. Please wait a few minutes.' }, 429);
+      await c.put(k, new Response(String(n + 1), { headers: { 'Cache-Control': 'max-age=600' } }));
+    } catch (e) { /* never block voters if the cache is unavailable */ }
 
     let body;
     try {
@@ -49,7 +58,7 @@ export async function onRequestPost(ctx) {
     });
     const t = await tr.json();
     if (!t.success) return J({ error: 'Security check failed. Please try again.' }, 403);
-    if (t.hostname && t.hostname !== new URL(request.url).hostname) {
+    if (env.TURNSTILE_SKIP_HOSTNAME !== '1' && t.hostname && t.hostname !== new URL(request.url).hostname) {
       return J({ error: 'Security check failed.' }, 403);
     }
 
