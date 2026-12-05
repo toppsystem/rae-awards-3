@@ -80,9 +80,11 @@ export async function onRequestPost({ request, env }) {
     });
     if (!ins.ok) { console.error('ticket insert', ins.status, await ins.text()); await alertOnce(env, reference, 'RAE: paid ticket could not be saved', ['Database status: ' + ins.status, 'Email: ' + email, 'Buyer: ' + buyer_name]); return J({ error: 'Could not save your pass (database error ' + ins.status + ').', retry: true }, 500); }
 
-    const gr = await fetch(`${base}/tickets?reference=eq.${encodeURIComponent(reference)}&select=reference,tier_id,buyer_name,qr_token,checked_in_at`, { headers: S });
+    const gr = await fetch(`${base}/tickets?reference=eq.${encodeURIComponent(reference)}&select=reference,tier_id,buyer_name,qr_token,checked_in_at,revoked`, { headers: S });
     const rows = await gr.json();
     if (!Array.isArray(rows) || !rows[0]) return J({ error: 'Could not load your pass. Try again.', retry: true }, 500);
+    if (rows[0].revoked) return J({ error: 'This pass is no longer valid. Contact the organisers.' }, 403);
+    delete rows[0].revoked;
     // If the buyer is signed in, link this ticket to their account (best effort).
     const auth = request.headers.get('Authorization') || '';
     if (/^Bearer\s+\S+$/.test(auth) && env.SUPABASE_ANON_KEY) {
