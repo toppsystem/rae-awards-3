@@ -1,12 +1,10 @@
-// POST /api/admin { action, ... }   Google or password sign-in, OTP only for register/reset, roles, audit log.
-// Env: SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY RESEND_API_KEY OTP_FROM OTP_PEPPER
+// POST /api/admin { action, ... }   Google sign-in only. Roles are checked here on every call. Every action is written to audit_log.
+// Env: SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY   (optional: RESEND_API_KEY ALERT_EMAIL ALERT_FROM for alert emails)
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const svc = (env) => { const h = { apikey: env.SUPABASE_SERVICE_ROLE_KEY }; if (String(env.SUPABASE_SERVICE_ROLE_KEY).startsWith('eyJ')) h.Authorization = 'Bearer ' + env.SUPABASE_SERVICE_ROLE_KEY; return h; };
 const RANK = { gate: 1, ticketing: 1.5, admin: 2, super: 3 };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/, UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, TOKEN = /^[0-9a-f]{64}$/i;
-const DAILY_CAP = 40;            // admin OTP emails per 24h across everyone (Resend free tier = 100/day)
 const enc = encodeURIComponent;
-const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const same = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
 const csvCell = (v) => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
 const toCsv = (rows) => { if (!rows.length) return ''; const k = Object.keys(rows[0]); return [k.map(csvCell).join(','), ...rows.map((r) => k.map((c) => csvCell(r[c])).join(','))].join('\n'); };
@@ -19,15 +17,6 @@ const mkdb = (env) => async (path, method = 'GET', body, prefer = 'return=repres
 };
 
 const all = async (q, path) => { let o = 0, out = []; for (;;) { const r = await q(`${path}&limit=1000&offset=${o}`); out = out.concat(r); if (r.length < 1000) return out; o += 1000; } };   // Supabase caps a page at 1000 rows
-const sidOf = (auth) => { try { return String(JSON.parse(atob(auth.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).session_id || ''); } catch { return ''; } };
-const codeOk = async (env, q, email, code) => {
-  const row = (await q(`admin_otps?email=eq.${enc(email)}&select=*`))[0];
-  if (!row || !/^\d{6}$/.test(code)) return false;
-  if (Date.parse(row.expires_at) < Date.now() || row.tries >= 5) { await q(`admin_otps?email=eq.${enc(email)}`, 'DELETE', undefined, 'return=minimal'); return false; }
-  if (!same(row.code_hash, await sha(`${email}:${code}:${env.OTP_PEPPER}`))) { await q(`admin_otps?email=eq.${enc(email)}`, 'PATCH', { tries: row.tries + 1 }, 'return=minimal'); return false; }
-  await q(`admin_otps?email=eq.${enc(email)}`, 'DELETE', undefined, 'return=minimal'); return true;
-};
-
 const putPhoto = async (env, id, dataUrl) => {   // WebP, ~20-50 KB, shrunk in the browser; stored in Supabase Storage
   const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m || m[2].length > 280000) return { err: 'Picture is too large or the wrong format.' };
@@ -40,23 +29,37 @@ const putPhoto = async (env, id, dataUrl) => {   // WebP, ~20-50 KB, shrunk in t
   }
   return r.ok ? { url: `${env.SUPABASE_URL}/storage/v1/object/public/nominees/${id}.${ext}?v=${Date.now()}` } : { err: `Photo storage error ${r.status}. Check the nominees bucket in Supabase Storage.` };
 };
+const alertMail = async (env, subject, text) => {   // best effort: alerts must never break an admin action
+  if (!env.RESEND_API_KEY || !env.ALERT_EMAIL || !env.ALERT_FROM) return;
+  try { await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: env.ALERT_FROM, to: [env.ALERT_EMAIL], subject, text }) }); } catch (e) { /* ignore */ }
+};
+const maskEmail = (e) => { e = String(e || ''); const i = e.indexOf('@'); return i < 1 ? '' : e[0] + '***' + e.slice(i); };
+const maskPhone = (p) => { p = String(p || ''); return p.length > 3 ? '***' + p.slice(-3) : ''; };
+let OV = { t: 0, s: '' };   // overview cache, 15 seconds per server instance (keeps admin polling cheap)
+const getOv = async (q) => {
+  if (OV.s && Date.now() - OV.t < 15000) return JSON.parse(OV.s);
+  const o = await q('rpc/admin_overview', 'POST', {}).then((x) => fixRev(q, x));
+  const h = o.hourly.map((x) => x.n), avg = h.reduce((s, n) => s + n, 0) / 24;   // true 24h average, quiet hours count as zero
+  o.hourly = o.hourly.map((x) => ({ ...x, spike: x.n >= 30 && x.n > 3 * avg }));   // flag: 30+ votes AND 3x the 24h hourly average
+  o.people_in = (await all(q, 'tickets?guests_in=gt.0&select=guests_in')).reduce((a, r) => a + r.guests_in, 0);
+  OV = { t: Date.now(), s: JSON.stringify(o) };
+  return o;
+};
 const pid = (x) => Number(String(x).replace(/^PH-/, ''));
 
 export async function onRequestPost({ request, env }) {
   try {
-    for (const k of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'RESEND_API_KEY', 'OTP_FROM', 'OTP_PEPPER'])
-      if (!env[k]) return J({ error: `Server not configured (missing ${k}).` }, 500);
+    for (const k of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'])
+      if (!env[k]) { console.error('admin: missing env', k); return J({ error: 'Server error. Please try again.' }, 500); }
     let b; try { b = await request.json(); } catch { return J({ error: 'Invalid request.' }, 400); }
     const a = String(b.action || ''), ip = request.headers.get('CF-Connecting-IP') || '', q = mkdb(env);
     const email = String(b.email || '').trim().toLowerCase();
     const log = (actor, action, detail) => q('audit_log', 'POST', { actor, action, detail: detail || {}, ip }, 'return=minimal').catch((e) => console.error('audit', e.message));
 
-    // ---------- public actions (no session yet) ----------
-    if (a === 'otp_send') return otpSend(env, q, email, ip);
-    if (a === 'enroll') return enroll(env, q, b, email, log);
-    if (a === 'login') return login(env, q, b, email, log);
+    // Password, code and enrolment actions are retired: admin sign-in is Google only.
+    if (['otp_send', 'enroll', 'login', 'verify_send', 'verify'].includes(a)) return J({ error: 'Unknown action.' }, 404);
 
-    // ---------- everything else needs a verified session AND an active, enrolled admin row ----------
+    // ---------- everything else needs a verified Google session AND an active admin row ----------
     const auth = request.headers.get('Authorization') || '';
     if (!/^Bearer\s+\S+$/.test(auth)) return J({ error: 'Sign in first.' }, 401);
     const ur = await fetch(env.SUPABASE_URL + '/auth/v1/user', { headers: { Authorization: auth, apikey: env.SUPABASE_ANON_KEY } });
@@ -64,35 +67,21 @@ export async function onRequestPost({ request, env }) {
     const user = await ur.json();
     const em = String(user.email || '').toLowerCase();
     if (!em || !user.email_confirmed_at) return J({ error: 'Email not verified.' }, 403);
+    const via = (user.app_metadata && user.app_metadata.provider) || '';
+    if (via !== 'google') return J({ error: 'Sign in with Google.' }, 403);
     const me = (await q(`admins?email=eq.${enc(em)}&select=*`))[0];
     if (!me || !me.active) return J({ error: 'This account is not an admin.' }, 403);
-    if (!me.enrolled_at) return J({ error: 'Finish registration first: use "First time or forgot password" and enter the emailed code.' }, 403);
-    const via = (user.app_metadata && user.app_metadata.provider) || 'password';
     const need = (r) => RANK[me.role] >= RANK[r];
     const deny = () => J({ error: 'Your role cannot do that.' }, 403);
-    // Second factor: admin and super sessions that did not come from Google must be verified once with an emailed code.
-    // This makes a guessed password useless on its own, even if someone bypasses /api/admin and hits Supabase directly.
-    const sid = sidOf(auth), needV = me.role !== 'gate' && via !== 'google';
-    const verified = !needV || (!!sid && (await q(`admin_sessions?sid=eq.${enc(sid)}&email=eq.${enc(em)}&select=sid`)).length > 0);
-    if (a === 'verify_send') return otpSend(env, q, em, ip);
-    if (a === 'verify') {
-      if (!sid || !(await codeOk(env, q, em, String(b.code || '').trim()))) return J({ error: 'That code is wrong or expired.' }, 400);
-      await q('admin_sessions?on_conflict=sid', 'POST', { sid, email: em }, 'resolution=ignore-duplicates,return=minimal');
-      await log(em, 'session_verified', {}); return J({ ok: true });
-    }
-    if (a !== 'me' && !verified) return J({ error: 'Verify this sign-in with the emailed code.', verify: true }, 403);
 
     switch (a) {
       case 'me':
         if (b.fresh) await log(em, 'session_start', { via });
-        return J({ email: em, role: me.role, via, verify: !verified });
+        return J({ email: em, role: me.role, via, verify: false });
 
       case 'overview': {
         if (!need('gate')) return deny();
-        const o = await q('rpc/admin_overview', 'POST', {}).then((x) => fixRev(q, x));
-        const h = o.hourly.map((x) => x.n), avg = h.reduce((s, n) => s + n, 0) / 24;   // true 24h average, quiet hours count as zero
-        o.hourly = o.hourly.map((x) => ({ ...x, spike: x.n >= 30 && x.n > 3 * avg }));   // flag: 30+ votes AND 3x the 24h hourly average
-        o.people_in = (await all(q, 'tickets?guests_in=gt.0&select=guests_in')).reduce((s, r) => s + r.guests_in, 0);
+        const o = await getOv(q);
         if (me.role === 'gate') return J({ capacity: o.capacity, people_in: o.people_in, tiers: o.tiers.map((t) => ({ name: t.name, sold: t.sold, guests: t.guests })), by_category: [], hourly: [], votes_total: 0, voters: 0 });   // gate staff never see money or votes
         return J(o);
       }
@@ -108,7 +97,7 @@ export async function onRequestPost({ request, env }) {
         if ('notice' in b) { const n = String(b.notice || '').trim().slice(0, 280); p.notice = n || null; }
         if ('capacity' in b) { const c = Number(b.capacity); if (!Number.isInteger(c) || c < 0 || c > 100000) return J({ error: 'Invalid capacity.' }, 400); p.capacity = c; }
         if (!Object.keys(p).length) return J({ error: 'Nothing to change.' }, 400);
-        await q('settings?id=eq.true', 'PATCH', p, 'return=minimal'); await log(em, 'settings_set', p);
+        await q('settings?id=eq.true', 'PATCH', p, 'return=minimal'); await log(em, 'settings_set', p); if (p.vote_open) await alertMail(env, 'RAE: voting window changed by ' + em, 'Open: ' + p.vote_open + '\nClose: ' + p.vote_close);
         return J({ ok: true });
       }
       case 'nominees_list': if (!need('admin')) return deny(); return J(await q('nominees?select=id,category_id,name,biz,active&order=category_id,name'));
@@ -131,7 +120,7 @@ export async function onRequestPost({ request, env }) {
         await q(`categories?id=eq.${id}`, 'PATCH', { paused }, 'return=minimal'); await log(em, 'category_pause', { id, paused }); return J({ ok: true });
       }
       case 'export': {
-        if (!need('admin')) return deny();
+        if (!need(b.what === 'votes' ? 'admin' : 'super')) return deny();   // ticket exports hold names, emails and phones: super only
         const rows = b.what === 'votes' ? await all(q, 'vote_results?select=category,nominee,biz,votes')
           : await all(q, 'tickets?select=reference,tier_id,buyer_name,phone,email,amount_kobo,seat,revoked,guests_in,checked_in_at,created_at&order=created_at,reference');
         await log(em, 'export', { what: b.what === 'votes' ? 'votes' : 'tickets', rows: rows.length });
@@ -149,7 +138,7 @@ export async function onRequestPost({ request, env }) {
       case 'live': {   // ONE call returns everything a screen needs, to stay far inside the free request limits
         const g = me.role === 'gate', t = me.role === 'ticketing', ad = need('admin'), su = need('super');
         const [o, st, nom, res, reqs, team, aud, sales] = await Promise.all([
-          t ? null : q('rpc/admin_overview', 'POST', {}).then((x) => fixRev(q, x)),
+          t ? null : getOv(q),
           q('settings?id=eq.true&select=vote_open,vote_close'),
           ad ? q('nominees?select=id,category_id,name,biz,active,status,placement,photo_url&order=category_id,name&limit=1000') : [],
           ad ? q('vote_results?select=category,nominee,votes&limit=1000') : [],
@@ -162,9 +151,6 @@ export async function onRequestPost({ request, env }) {
         const now = Date.now(), s0 = st[0] || {};
         out.open = !(s0.vote_open && now < Date.parse(s0.vote_open)) && !(s0.vote_close && now > Date.parse(s0.vote_close));
         if (o) {
-          const h = o.hourly.map((x) => x.n), avg = h.reduce((a, n) => a + n, 0) / 24;
-          o.hourly = o.hourly.map((x) => ({ ...x, spike: x.n >= 30 && x.n > 3 * avg }));
-          o.people_in = (await all(q, 'tickets?guests_in=gt.0&select=guests_in')).reduce((a, r) => a + r.guests_in, 0);
           Object.assign(out, g ? { tiers: o.tiers.map((x) => ({ id: x.id, sold: x.sold, guests: x.guests })), people_in: o.people_in } : o);
         }
         if (ad) {
@@ -202,10 +188,10 @@ export async function onRequestPost({ request, env }) {
         await q(`nominees?id=eq.${id}`, 'PATCH', { photo_url: u.url }, 'return=minimal'); await log(em, 'nominee_photo', { id }); return J({ ok: true });
       }
       case 'voting_toggle': {
-        if (!need('admin')) return deny();
+        if (!need('super')) return deny();
         const n = Date.now(), cur = (await q('settings?id=eq.true&select=vote_close'))[0] || {};
         const p = b.open ? { vote_open: new Date(n - 6e4).toISOString(), vote_close: new Date(Math.max(Date.parse(cur.vote_close) || 0, n + 30 * 864e5)).toISOString() } : { vote_close: new Date(n).toISOString() };
-        await q('settings?id=eq.true', 'PATCH', p, 'return=minimal'); await log(em, b.open ? 'voting_opened' : 'voting_closed', {}); return J({ ok: true });
+        await q('settings?id=eq.true', 'PATCH', p, 'return=minimal'); await log(em, b.open ? 'voting_opened' : 'voting_closed', {}); await alertMail(env, 'RAE: voting ' + (b.open ? 'OPENED' : 'CLOSED') + ' by ' + em, 'Time: ' + new Date().toISOString()); return J({ ok: true });
       }
       case 'pickup_set': {
         if (!need('ticketing')) return deny();
@@ -227,6 +213,7 @@ export async function onRequestPost({ request, env }) {
         const ref = String(b.reference || '').trim();
         if (!/^[A-Za-z0-9._-]{6,100}$/.test(ref)) return J({ error: 'Enter a valid payment reference.' }, 400);
         const r = (await q(`tickets?reference=eq.${enc(ref)}&select=reference,tier_id,buyer_name,phone,email,seat,revoked,guests_in,checked_in_at`))[0];
+        if (r && !need('super')) { r.phone = maskPhone(r.phone); r.email = maskEmail(r.email); }
         return r ? J(r) : J({ error: 'No ticket with that reference.' }, 404);
       }
       case 'ticket_update': {
@@ -264,77 +251,12 @@ export async function onRequestPost({ request, env }) {
   }
 }
 
-async function otpSend(env, q, email, ip) {
-  const OK = J({ ok: true, message: 'If this email is registered as an admin, a code is on its way. It expires in 10 minutes.' });
-  if (!EMAIL.test(email) || email.length > 254) return OK;
-  const ad = (await q(`admins?email=eq.${enc(email)}&active=eq.true&select=email,enrolled_at`))[0];
-  if (!ad) return OK;                                                            // non-admins get the same answer and no email
-  const now = Date.now();
-  const day = await q(`admin_otp_log?created_at=gte.${new Date(now - 864e5).toISOString()}&select=email,ip,created_at`);
-  const age = (r) => now - Date.parse(r.created_at), mine = day.filter((r) => r.email === email);
-  if (day.length >= DAILY_CAP) return J({ error: 'Daily code limit reached. Try again tomorrow or ask the super admin.' }, 429);
-  if (mine.some((r) => age(r) < 60e3)) return J({ error: 'Wait a minute before asking for another code.' }, 429);
-  if (mine.filter((r) => age(r) < 36e5).length >= 3) return J({ error: 'Too many codes this hour. Try again later.' }, 429);
-  if (ip && day.filter((r) => r.ip === ip && age(r) < 36e5).length >= 10) return J({ error: 'Too many requests. Try again later.' }, 429);
-  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
-  await q('admin_otps?on_conflict=email', 'POST', { email, code_hash: await sha(`${email}:${code}:${env.OTP_PEPPER}`), expires_at: new Date(now + 600e3).toISOString(), tries: 0 }, 'resolution=merge-duplicates,return=minimal');
-  await q('admin_otp_log', 'POST', { email, ip }, 'return=minimal');
-  const r = await fetch('https://api.resend.com/emails', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: env.OTP_FROM, to: [email], subject: 'Your RAE admin code: ' + code, text: `Your RAE Awards admin code is ${code}.\nIt expires in 10 minutes. If you did not ask for it, ignore this email.` })
-  });
-  if (!r.ok) { console.error('resend', r.status, await r.text()); return J({ error: 'Could not send the email. Try again shortly.' }, 502); }
-  return OK;
-}
-
-async function enroll(env, q, b, email, log) {
-  const code = String(b.code || '').trim(), pw = String(b.password || '');
-  const bad = J({ error: 'That code is wrong or expired. Request a new one.' }, 400);
-  if (!EMAIL.test(email) || !/^\d{6}$/.test(code)) return J({ error: 'Enter your email and the 6-digit code.' }, 400);
-  if (pw.length < 10 || pw.length > 72 || pw.toLowerCase().includes(email.split('@')[0].toLowerCase())) return J({ error: 'Use a password of 10 to 72 characters that does not contain your email name.' }, 400);
-  const ad = (await q(`admins?email=eq.${enc(email)}&active=eq.true&select=email,enrolled_at`))[0];
-  const row = ad && (await q(`admin_otps?email=eq.${enc(email)}&select=*`))[0];
-  if (!row) return bad;
-  if (Date.parse(row.expires_at) < Date.now() || row.tries >= 5) { await q(`admin_otps?email=eq.${enc(email)}`, 'DELETE', undefined, 'return=minimal'); return bad; }
-  if (!same(row.code_hash, await sha(`${email}:${code}:${env.OTP_PEPPER}`))) { await q(`admin_otps?email=eq.${enc(email)}`, 'PATCH', { tries: row.tries + 1 }, 'return=minimal'); return bad; }
-  // Code is correct: create or update the Supabase login (email pre-confirmed, so Supabase sends no email)
-  const uid = await q('rpc/auth_uid_by_email', 'POST', { p: email });
-  const url = env.SUPABASE_URL + '/auth/v1/admin/users' + (uid ? '/' + uid : '');
-  const r = await fetch(url, { method: uid ? 'PUT' : 'POST', headers: { ...svc(env), 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: pw, email_confirm: true }) });
-  if (!r.ok) { console.error('auth admin', r.status, await r.text()); return J({ error: 'Could not set the password. Try a stronger one.' }, 400); }
-  await q(`admin_otps?email=eq.${enc(email)}`, 'DELETE', undefined, 'return=minimal');
-  await q(`admins?email=eq.${enc(email)}`, 'PATCH', { enrolled_at: ad.enrolled_at || new Date().toISOString(), failed_attempts: 0, locked_until: null }, 'return=minimal');
-  await log(email, ad.enrolled_at ? 'password_reset' : 'enrolled', {});
-  return J({ ok: true, message: 'Done. You can now sign in with your password or Google.' });
-}
-
-async function login(env, q, b, email, log) {
-  const pw = String(b.password || '');
-  const bad = J({ error: 'Wrong email or password.' }, 401);
-  if (!EMAIL.test(email) || !pw) return bad;
-  const ad = (await q(`admins?email=eq.${enc(email)}&select=*`))[0];
-  if (!ad || !ad.active) return bad;
-  if (!ad.enrolled_at) return J({ error: 'Finish registration first: tap "First time or forgot password".' }, 403);
-  if (ad.locked_until && Date.parse(ad.locked_until) > Date.now()) return J({ error: 'Too many wrong attempts. Try again in 15 minutes, or reset your password.' }, 429);
-  const r = await fetch(env.SUPABASE_URL + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: env.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: pw }) });
-  if (!r.ok) {
-    const n = ad.failed_attempts + 1;
-    await q(`admins?email=eq.${enc(email)}`, 'PATCH', n >= 5 ? { failed_attempts: 0, locked_until: new Date(Date.now() + 900e3).toISOString() } : { failed_attempts: n }, 'return=minimal');
-    await log(email, 'login_failed', { n });
-    return bad;
-  }
-  const s = await r.json();
-  await q(`admins?email=eq.${enc(email)}`, 'PATCH', { failed_attempts: 0, locked_until: null }, 'return=minimal');
-  await log(email, 'session_start', { via: 'password' });
-  return J({ access_token: s.access_token, refresh_token: s.refresh_token, expires_in: s.expires_in });
-}
-
 // Revenue = ticket price x tickets sold. The buyer's Paystack fee is never counted.
 async function fixRev(q, o) {
   try {
-    const t = await q('tiers?select=id,price_kobo'), m = {};
+    const t = await q('ticket_tiers?select=id,price_kobo'), m = {};
     (t || []).forEach((x) => { m[x.id] = Number(x.price_kobo) || 0; });
     if (o && Array.isArray(o.tiers)) o.tiers.forEach((x) => { if (m[x.id] != null) x.revenue = (Number(x.sold) || 0) * m[x.id]; });
-  } catch (e) { /* keep the database figure if tiers cannot be read */ }
+  } catch (e) { /* keep the database figure if ticket_tiers cannot be read */ }
   return o;
 }
