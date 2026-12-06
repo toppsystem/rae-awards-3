@@ -401,7 +401,7 @@ if(sessionStorage.getItem("seen6")){it.remove()}else{sessionStorage.setItem("see
 /* ===== share: image card + link (native share sheet shows the image in the chat) ===== */
 let _vu="",_cu="",_ct="";
 const NM=(i,id)=>{const n=(RAE.nominees[i]||[]).find(x=>x.id==id);return n?n.name:""};
-const PH=n=>{const u=n.img&&(IMG[n.img]||(/^https:\/\//.test(n.img)?n.img:""));return u?`<img src="${E(u)}" alt="" loading="lazy" onerror="this.remove()">`:""};  /* replaced below by the thumbnail version */
+var PH=n=>{const u=n.img&&(IMG[n.img]||(/^https:\/\//.test(n.img)?n.img:""));return u?`<img src="${E(u)}" alt="" loading="lazy" onerror="this.remove()">`:""};  /* replaced below by the thumbnail version */
 const LNK=(i,j)=>{const b=RAE.site||location.origin+location.pathname;if(i==null)return b;return RAE.share?RAE.share+"?id="+encodeURIComponent(j):b+"?vote="+i+"&for="+encodeURIComponent(j)};
 function wr(x,t,mx,y,lh){let l="",n=0;for(const k of t.split(" ")){const z=l?l+" "+k:k;if(x.measureText(z).width>mx&&l){x.fillText(l,540,y+n*lh);n++;l=k}else l=z}x.fillText(l,540,y+n*lh);return y+(n+1)*lh}
 function VC(cat,name){const F='"Playfair Display",Georgia,serif';return(document.fonts?document.fonts.load('800 80px "Playfair Display"').catch(()=>0):Promise.resolve()).then(()=>{const cv=document.createElement("canvas");cv.width=1080;cv.height=1350;const x=cv.getContext("2d"),b=x.createRadialGradient(540,0,50,540,300,1200);b.addColorStop(0,"#780B16");b.addColorStop(.55,"#1a0306");b.addColorStop(1,"#070707");x.fillStyle=b;x.fillRect(0,0,1080,1350);
@@ -682,7 +682,8 @@ window.sendNom=async function(){var e=$("#ne"),b=$("#ns"),f=$("#nf").files[0],n=
  catch(x){b.disabled=false;b.textContent="Send to admin";e.textContent=x.message||"Could not send. Try again."}};
 var _rp=rp;
 rp=function(f){if(f!==true&&editing())return;_rp(f);if(!session)return;var m=document.querySelector("#mb .mst");if(m){var w=document.getElementById("nomw");w&&w.remove();w=document.createElement("div");w.id="nomw";w.innerHTML=nomHtml();var pf=document.querySelector("#mb .pf3");pf?pf.parentNode.insertBefore(w,pf):document.getElementById("mb").appendChild(w)}};
-window.shareNom=function(ix){var n=NOMS[ix];if(!n)return;var t="Vote for me, "+n.name+", in "+(RAE.cats[RAE.catIds.indexOf(Number(n.category_id))]||"")+" at RAE Awards "+RAE.edition+"!";navigator.share?navigator.share({title:"RAE Awards",text:t,url:LNK()}).catch(function(){}):window.open(wa(t+" "+LNK()))};
+window.shareNom=function(ix){var n=NOMS[ix];if(!n)return;var ci=RAE.catIds.indexOf(Number(n.category_id)),cat=RAE.cats[ci]||"";
+  cardSheet({name:n.name,biz:n.biz||"",cat:cat,img:n.photo_url||"",link:(stage(n)>=1&&ci>=0)?LNK(ci,n.id):LNK(),text:"Vote for me, "+n.name+", in "+cat+" at RAE Awards "+RAE.edition+"!"})};
 function extras(){if(!session)return;var mb=document.getElementById("mb");if(!mb)return;
  var nick=((session.user.user_metadata||{}).nickname)||"",nk=document.getElementById("nk");
  if(!nick)window._eNick=0;
@@ -705,11 +706,11 @@ if(session)loadNoms();
  window.liteOn=lite;
  window.thErr=function(el){var f=el.getAttribute("data-full");if(f&&el.src!==f&&!el.getAttribute("data-tried")){el.setAttribute("data-tried","1");el.src=f}else el.remove()};
  window.lbu=function(u){$("#lbi").src=u;op("#lb")};
- window.showPh=function(b){var u=b.getAttribute("data-full"),w=b.parentNode,im=document.createElement("img");im.alt="";im.width=240;im.height=300;im.decoding="async";im.setAttribute("data-full",u);im.onerror=function(){thErr(im)};im.onclick=function(){lbu(u)};im.src=TH(u);b.replaceWith(im)};
+ window.showPh=function(b){var u=b.getAttribute("data-full"),w=b.parentNode,im=document.createElement("img");im.alt="";im.width=240;im.height=300;im.decoding="async";im.setAttribute("data-full",u);im.onerror=function(){thErr(im)};im.src=TH(u);b.replaceWith(im)};
  window.PH=function(n){var u=n.img&&(IMG[n.img]||(/^https:\/\//.test(n.img)?n.img:""));if(!u)return"";
   if(IMG[n.img])return `<img src="${E(u)}" alt="" loading="lazy" onerror="this.remove()">`;
   if(lite())return `<button class="lt" data-full="${E(u)}" onclick="showPh(this)">Show photo</button>`;
-  return `<img src="${E(TH(u))}" data-full="${E(u)}" alt="" width="240" height="300" loading="lazy" decoding="async" onerror="thErr(this)" onclick="lbu(this.getAttribute('data-full'))">`};
+  return `<img src="${E(TH(u))}" data-full="${E(u)}" alt="" width="240" height="300" loading="lazy" decoding="async" onerror="thErr(this)">`};
  window.setLite=function(on){try{localStorage.setItem("rae_lite",on?"1":"0")}catch(e){}if(window._ci!=null)pc(window._ci)};
  var st=document.createElement("style");st.textContent=".nc .ph .lt{position:absolute;inset:auto 8px 8px 8px;padding:8px;border-radius:10px;border:1px solid var(--g);background:rgba(0,0,0,.55);color:var(--ch);font:700 12px system-ui;z-index:1}.lite-row{display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:12px;color:var(--ch)}.lite-row input{width:auto;margin:0}.vbar{height:6px;border-radius:6px;background:rgba(244,226,161,.15);margin:8px 0 2px;overflow:hidden}.vbar i{display:block;height:100%;background:linear-gradient(90deg,#8C6824,#F4E2A1)}";document.head.appendChild(st);
  var _pc=pc;pc=function(i,k){window._ci=i;return _pc(i,k)};
@@ -771,8 +772,28 @@ if(session)loadNoms();
  /* the card maker on the tools page */
  window.gen0=function(){var n=($("#gn").value.trim()||"Your name"),b=$("#gb").value.trim(),c=$("#gc").value,f=$("#gf").files[0];if(!f){$("#out").innerHTML='<p class="sm">Choose a photo first.</p>';return}
   var r=new FileReader();r.onload=function(e){NC({name:n,biz:b,cat:c,img:e.target.result,link:LNK()}).then(function(u){window._cu=u;window._ct="Vote for me, "+n+", in "+c+" at RAE Awards "+RAE.edition+"!";$("#out").innerHTML='<img src="'+u+'" alt="" style="width:100%;border-radius:16px;border:1px solid var(--g)"><a class="btn b1 w" style="margin-top:12px" download="RAE-nominee-card.jpg" href="'+u+'">Save card</a><button class="btn w" style="margin-top:10px" onclick="shi(_cu,_ct,LNK())">Share card</button>'})};r.readAsDataURL(f)};
- /* nominees share their own card from My nomination: image + a link that opens the vote screen for them */
- window.shareNom=async function(ix){var n=NOMS[ix];if(!n)return;var ci=RAE.catIds.indexOf(Number(n.category_id)),cat=RAE.cats[ci]||"",t="Vote for me, "+n.name+", in "+cat+" at RAE Awards "+RAE.edition+"!",lnk=stage(n)>=1&&ci>=0?LNK(ci,n.id):LNK(),b=document.activeElement,old=b&&b.textContent;if(b&&b.tagName=="BUTTON")b.textContent="Preparing…";
-  try{var u=await NC({name:n.name,biz:n.biz||"",cat:cat,img:n.photo_url||"",link:lnk});await shi(u,t,lnk)}catch(e){navigator.share?navigator.share({title:"RAE Awards",text:t,url:lnk}).catch(function(){}):window.open(wa(t+" "+lnk))}if(b&&old)b.textContent=old};
+})();
+</script><script>
+/* ---- share card sheet (card is built first, then the person taps Share: phones need a fresh tap) + nominee details ---- */
+(function(){
+ var st=document.createElement("style");st.textContent=".nc{cursor:pointer}.cs-img{width:100%;border-radius:16px;border:1px solid var(--g);margin:10px 0}.cs-r{display:flex;gap:10px;margin-top:10px}.cs-r .btn{flex:1}.nd-img{width:100%;max-height:48vh;object-fit:cover;border-radius:18px;border:1px solid var(--g);background:#120a0c}.nd-t{text-align:left}";document.head.appendChild(st);
+ window.doShare=function(){var f=window._cardFile,t=window._cardText||"",u=window._cardLink||location.href;
+  try{if(f&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],text:t+"\n"+u}).catch(function(){});return}
+   if(navigator.share){navigator.share({title:"RAE Awards",text:t,url:u}).catch(function(){});return}}catch(e){}
+  window.open("https://wa.me/?text="+encodeURIComponent(t+"\n"+u),"_blank")};
+ window.doWa=function(){window.open("https://wa.me/?text="+encodeURIComponent((window._cardText||"")+"\n"+(window._cardLink||"")),"_blank")};
+ window.doCopy=function(b){var u=window._cardLink||"";var ok=function(){if(b){var o=b.textContent;b.textContent="Copied";setTimeout(function(){b.textContent=o},1500)}};try{navigator.clipboard.writeText(u).then(ok,function(){})}catch(e){}};
+ window.cardSheet=function(o){window._cardFile=null;window._cardText=o.text;window._cardLink=o.link;
+  sh('<div class="vs"><div class="serif gold" style="font-size:30px">Your share card</div><p class="sm">Preparing your card…</p><button class="btn w ghost" onclick="cl()">Close</button></div>');
+  var fail=function(){var e=$("#shb");e&&(e.innerHTML='<div class="vs"><div class="serif gold" style="font-size:26px">Share</div><p class="sm">The picture could not be made, but you can still share the link.</p><button class="btn b1 w" onclick="doShare()">Share link</button><div class="cs-r"><button class="btn" onclick="doCopy(this)">Copy link</button><button class="btn" onclick="doWa()">WhatsApp</button></div><button class="btn w ghost" style="margin-top:10px" onclick="cl()">Close</button></div>')};
+  NC(o).then(function(u){window._cardUrl=u;
+   fetch(u).then(function(r){return r.blob()}).then(function(b){window._cardFile=new File([b],"RAE-card.jpg",{type:"image/jpeg"})}).catch(function(){});
+   var e=$("#shb");if(!e)return;e.innerHTML='<div class="vs"><div class="serif gold" style="font-size:26px">Your share card</div><img class="cs-img" alt="" src="'+u+'"><button class="btn b1 w" onclick="doShare()">Share card</button><div class="cs-r"><button class="btn" onclick="doWa()">WhatsApp</button><a class="btn" download="RAE-card.jpg" href="'+u+'">Save image</a><button class="btn" onclick="doCopy(this)">Copy link</button></div><button class="btn w ghost" style="margin-top:10px" onclick="cl()">Close</button></div>'}).catch(fail)};
+ /* tap a nominee: big card with details, vote and share */
+ window.nd=function(id){var i=window._ci,L=(RAE.nominees[i]||[]),n=L.find(function(z){return z.id==id});if(!n)return;var u=n.img&&(IMG[n.img]||(/^https:\/\//.test(n.img)?n.img:"")),cat=RAE.cats[i]||"",voted=V[i]==n.id;
+  sh('<div class="vs nd-t">'+(u?'<img class="nd-img" alt="" src="'+E(u)+'">':'')+'<div class="serif gold" style="font-size:30px;margin-top:12px">'+E(n.name)+'</div>'+(n.biz?'<p style="margin:4px 0 0">'+E(n.biz)+'</p>':'')+'<p class="sm" style="margin:6px 0 14px;color:var(--ch)">'+E(cat)+'</p><button class="btn b1 w" '+(voted?'disabled':'onclick="cl();setTimeout(function(){vt('+i+",'"+E(n.id)+"')},60)\"")+'>'+(voted?'Voted ✓':'Vote for '+E(n.name))+'</button><button class="btn w" style="margin-top:10px" onclick="shareNominee('+i+",'"+E(n.id)+"')\">Share this nominee</button><button class=\"btn w ghost\" style=\"margin-top:10px\" onclick=\"cl()\">Close</button></div>")};
+ window.shareNominee=function(i,id){var n=(RAE.nominees[i]||[]).find(function(z){return z.id==id});if(!n)return;var u=n.img&&(IMG[n.img]||(/^https:\/\//.test(n.img)?n.img:"")),cat=RAE.cats[i]||"";
+  cardSheet({name:n.name,biz:n.biz||"",cat:cat,img:u||"",link:LNK(i,n.id),text:"Vote for "+n.name+" in "+cat+" at RAE Awards "+RAE.edition+"!"})};
+ document.addEventListener("click",function(e){var t=e.target;if(!t.closest||t.closest(".bt,.lt,a,button,input,label"))return;var c=t.closest(".nc");if(c&&c.getAttribute("data-id"))nd(c.getAttribute("data-id"))});
 })();
 </script></body></html>
