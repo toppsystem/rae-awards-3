@@ -4,7 +4,7 @@
 // Optional: TURNSTILE_SKIP_HOSTNAME=1 on staging (Cloudflare test keys report another hostname).
 const J = (o, s) => new Response(JSON.stringify(o), { status: s || 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const svc = (env) => { const h = { apikey: env.SUPABASE_SERVICE_ROLE_KEY }; if (String(env.SUPABASE_SERVICE_ROLE_KEY).startsWith('eyJ')) h.Authorization = 'Bearer ' + env.SUPABASE_SERVICE_ROLE_KEY; return h; };
-const MAX_PHOTO = 150 * 1024, MAX_THUMB = 20 * 1024, CACHE = 'max-age=31536000';
+const MAX_PHOTO = 150 * 1024, MAX_THUMB = 30 * 1024, CACHE = 'max-age=31536000';
 async function who(request, env) {
   const a = request.headers.get('Authorization') || '';
   if (!/^Bearer\s+\S+$/.test(a)) return null;

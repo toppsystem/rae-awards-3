@@ -21,7 +21,7 @@ const putPhoto = async (env, id, dataUrl) => {   // WebP, ~20-50 KB, shrunk in t
   const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m || m[2].length > 280000) return { err: 'Picture is too large or the wrong format.' };
   const ext = m[1] === 'jpeg' ? 'jpg' : m[1], bin = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
-  const up = () => fetch(`${env.SUPABASE_URL}/storage/v1/object/nominees/${id}.${ext}`, { method: 'POST', headers: { ...svc(env), 'Content-Type': `image/${m[1]}`, 'x-upsert': 'true' }, body: bin });
+  const up = () => fetch(`${env.SUPABASE_URL}/storage/v1/object/nominees/${id}.${ext}`, { method: 'POST', headers: { ...svc(env), 'Content-Type': `image/${m[1]}`, 'cache-control': 'max-age=31536000', 'x-upsert': 'true' }, body: bin });
   let r = await up();
   if (!r.ok && (r.status === 404 || r.status === 400)) {   // bucket missing: create it once, then retry
     await fetch(`${env.SUPABASE_URL}/storage/v1/bucket`, { method: 'POST', headers: { ...svc(env), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'nominees', name: 'nominees', public: true }) });
@@ -44,6 +44,13 @@ const getOv = async (q) => {
   o.people_in = (await all(q, 'tickets?guests_in=gt.0&select=guests_in')).reduce((a, r) => a + r.guests_in, 0);
   OV = { t: Date.now(), s: JSON.stringify(o) };
   return o;
+};
+const putThumb = async (env, id, dataUrl) => {   // small list picture, stored as <id>_t.webp (the app derives its address from the photo address)
+  const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m || m[2].length > 40000) return false;
+  const bin = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  const r = await fetch(`${env.SUPABASE_URL}/storage/v1/object/nominees/${id}_t.webp`, { method: 'POST', headers: { ...svc(env), 'Content-Type': `image/${m[1]}`, 'cache-control': 'max-age=31536000', 'x-upsert': 'true' }, body: bin });
+  return r.ok;
 };
 const pid = (x) => Number(String(x).replace(/^PH-/, ''));
 
@@ -170,7 +177,7 @@ export async function onRequestPost({ request, env }) {
         if (!Number.isInteger(category_id) || category_id < 1 || name.length < 2 || name.length > 120 || biz.length > 120) return J({ error: 'Check the category and name.' }, 400);
         const pl = ['cat', 'home', 'both'].includes(b.placement) ? b.placement : 'cat';
         const r = (await q('nominees', 'POST', { category_id, name, biz: biz || null, placement: pl, status: 'approved' }))[0];
-        if (b.photo) { const u = await putPhoto(env, r.id, b.photo); if (u.url) await q(`nominees?id=eq.${r.id}`, 'PATCH', { photo_url: u.url }, 'return=minimal'); }
+        if (b.photo) { const u = await putPhoto(env, r.id, b.photo); if (u.url) { await q(`nominees?id=eq.${r.id}`, 'PATCH', { photo_url: u.url }, 'return=minimal'); if (b.thumb) await putThumb(env, r.id, b.thumb); } }
         await log(em, 'nominee_add', { id: r.id, name }); return J({ ok: true });
       }
       case 'nominee_review': {
@@ -186,7 +193,7 @@ export async function onRequestPost({ request, env }) {
         if (!need('admin')) return deny();
         const id = String(b.id); if (!UUID.test(id)) return J({ error: 'Bad nominee.' }, 400);
         const u = await putPhoto(env, id, b.data); if (!u.url) return J({ error: u.err }, 400);
-        await q(`nominees?id=eq.${id}`, 'PATCH', { photo_url: u.url }, 'return=minimal'); await log(em, 'nominee_photo', { id }); return J({ ok: true });
+        await q(`nominees?id=eq.${id}`, 'PATCH', { photo_url: u.url }, 'return=minimal'); if (b.thumb) await putThumb(env, id, b.thumb); await log(em, 'nominee_photo', { id }); return J({ ok: true });
       }
       case 'voting_toggle': {
         if (!need('super')) return deny();
